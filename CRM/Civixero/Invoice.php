@@ -358,8 +358,7 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
         
         //'Description' => $lineItem['display_name'] . ' ' . str_replace(['&nbsp;'], ' ', $lineItem['label']),
         'Description' => str_replace(['&nbsp;'], ' ', $lineItem['label']),
-        
-        'Description' => $lineItem['display_name'] . ' ' . str_replace(['&nbsp;'], ' ', $lineItem['label']),
+    
         // Xero does not like negative quantity so for a refund make the price negative instead.
         'Quantity' => abs($lineItem['qty']),
         'UnitAmount' => $lineItem['qty'] >= 0 ? $lineItem['unit_price'] : (-$lineItem['unit_price']),
