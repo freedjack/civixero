@@ -177,6 +177,12 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       }
 
       $save = TRUE;
+
+      // Trigger WooCommerce order status update via WordPress hook
+      if ($save && !empty($accountInvoiceParams['contribution_id'])) {
+        $this->triggerWooCommerceOrderUpdate($accountInvoiceParams['contribution_id'], $invoice);
+      }
+
       CRM_Accountsync_Hook::accountPullPreSave('invoice', $xeroInvoice, $save, $accountInvoiceParams);
       if (!$save) {
         continue;
@@ -897,6 +903,62 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       ->addValue('is_error_resolved', FALSE)
       ->addWhere('id', '=', $accountInvoiceID)
       ->execute();
+  }
+
+  /**
+   * Trigger WooCommerce order status update via WordPress hook
+   *
+   * @param int $contributionId
+   * @param \XeroAPI\XeroPHP\Models\Accounting\Invoice $invoice
+   */
+  private function triggerWooCommerceOrderUpdate($contributionId, $invoice) {
+    // Only proceed if we're in a WordPress context
+    if (!defined('ABSPATH')) {
+      return;
+    }
+
+    try {
+      // Get contribution details
+      $result = civicrm_api3('Contribution', 'get', [
+        'sequential' => 1,
+        'return' => ['id', 'contact_id', 'total_amount', 'receive_date', 'invoice_id'],
+        'id' => $contributionId,
+      ]);
+
+      if ($result['count'] > 0) {
+        $contribution = $result['values'][0];
+        
+        // Extract WooCommerce order ID from invoice_id
+        if (!empty($contribution['invoice_id'])) {
+          $orderId = $this->extractWooCommerceOrderId($contribution['invoice_id']);
+          
+          if ($orderId) {
+            // Trigger WordPress action for WooCommerce integration
+            do_action('civixero_invoice_status_changed', [
+              'order_id' => $orderId,
+              'contribution_id' => $contributionId,
+              'xero_invoice' => $invoice,
+              'xero_status' => $invoice->getStatus(),
+              'civicrm_status' => $this->mapStatus($invoice->getStatus()),
+            ]);
+          }
+        }
+      }
+    } catch (Exception $e) {
+      \Civi::log()->warning('CiviXero: Failed to trigger WooCommerce update: ' . $e->getMessage());
+    }
+  }
+
+  /**
+   * Extract WooCommerce order ID from CiviCRM invoice_id
+   *
+   * @param string $invoiceId
+   * @return int|null
+   */
+  private function extractWooCommerceOrderId($invoiceId) {
+    // Assuming format: "order_id_other_info"
+    $parts = explode('_', $invoiceId);
+    return is_numeric($parts[0]) ? (int) $parts[0] : null;
   }
 
 }
