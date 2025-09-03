@@ -194,7 +194,176 @@ class Xero {
     if (!in_array($name, $valid_methods)) {
       throw new XeroException('The selected method does not exist. Please use one of the following methods: ' . implode(', ', $methods_map));
     }
-    if ((count($arguments) == 0) || (is_string($arguments[0])) || (is_numeric($arguments[0])) || ($arguments[0] === FALSE)) {
+ 
+    if (isset($arguments[0]['Email'])) {
+
+      $method = $methods_map[$name];
+
+      if ( in_array( $name, $valid_post_methods ) ) {
+
+          $xero_url = self::ENDPOINT . $method . '/' . $arguments[0]['Email']['InvoiceID'] . '/Email';
+
+          $ch       = curl_init();
+
+          curl_setopt( $ch, CURLOPT_SSL_VERIFYPEER, false );
+
+          curl_setopt( $ch, CURLOPT_URL, $xero_url );
+
+          curl_setopt( $ch, CURLOPT_POST, true );
+
+          //curl_setopt($ch, CURLOPT_POSTFIELDS, $this->build_http_query(['xml' => $arguments[0]]));
+
+          curl_setopt( $ch, CURLOPT_HTTPHEADER, $headers );
+
+          //curl_setopt($ch, CURLOPT_HEADER, $headers);
+
+      }
+
+
+      curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+
+      $xero_response = curl_exec($ch);
+
+      if (isset($fh)) fclose($fh);
+
+      try {
+
+          if($xero_response!=false){
+
+              throw new XeroException($xero_response);
+
+          }
+
+      }
+
+      catch (XeroException $e) {
+
+          //display custom message
+
+          return $e->getMessage() . "<br/>";
+
+      }
+
+      curl_close($ch);
+
+      if (!isset($xero_xml) ) {
+
+          return false;
+
+      }
+
+      if ( $this->format == 'xml' && isset($xero_xml)) {
+
+          return $xero_xml;
+
+      } elseif(isset($xero_xml)) {
+
+          return ArrayToXML::toArray( $xero_xml );
+
+      }
+
+  } else if ($name=='payments') {
+
+      $method = $methods_map[$name];
+
+      if ( in_array( $name, $valid_post_methods ) ) {
+
+          $xero_url = self::ENDPOINT . $method;
+
+          $ch = curl_init();
+
+          curl_setopt($ch,CURLOPT_SSL_VERIFYPEER, false);
+
+          curl_setopt($ch, CURLOPT_URL, $xero_url);
+
+          curl_setopt($ch, CURLOPT_POST, true);
+
+          curl_setopt($ch, CURLOPT_POSTFIELDS, $this->build_http_query(['xml' => $arguments[0]]));
+
+          curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
+          //curl_setopt($ch, CURLOPT_HEADER, $headers);
+
+      } else {
+
+          $xero_url = self::ENDPOINT . $method;
+
+          $post_body = $arguments[0];
+
+          $xml = $post_body;
+
+          $fh  = fopen('php://memory', 'w+');
+
+          fwrite($fh, $xml);
+
+          rewind($fh);
+
+          $ch = curl_init($xero_url);
+
+          curl_setopt($ch,CURLOPT_SSL_VERIFYPEER, false);
+
+          curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
+          curl_setopt($ch, CURLOPT_PUT, true);
+
+          curl_setopt($ch, CURLOPT_INFILE, $fh);
+
+          curl_setopt($ch, CURLOPT_INFILESIZE, strlen($xml));
+
+          curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+
+      }
+
+      curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+
+      $xero_response = curl_exec($ch);
+
+      if (isset($fh)) fclose($fh);
+
+      try {
+
+          if(@simplexml_load_string( $xero_response )==false){
+
+              throw new XeroException($xero_response);
+
+          }else{
+
+              $xero_xml = simplexml_load_string( $xero_response );
+
+          }
+
+      }
+
+      catch (XeroException $e) {
+
+          //display custom message
+
+          return $e->getMessage() . "<br/>";
+
+      }
+
+      curl_close($ch);
+
+      if (!isset($xero_xml) ) {
+
+          return false;
+
+      }
+
+      if ( $this->format == 'xml' && isset($xero_xml)) {
+
+          return $xero_xml;
+
+      } elseif(isset($xero_xml)) {
+
+          return ArrayToXML::toArray( $xero_xml );
+
+      }
+
+
+  } else if ((count($arguments) == 0) || (is_string($arguments[0])) || (is_numeric($arguments[0])) || ($arguments[0] === FALSE)) {
+
+
       $where = FALSE;
       //it's a GET request
       if (!in_array($name, $valid_get_methods)) {
@@ -330,6 +499,7 @@ class Xero {
       }
       else {
         $xero_url = self::ENDPOINT . $method;
+        $post_body = $arguments[0];
         $xml = $post_body;
         $fh = fopen('php://memory', 'w+');
         fwrite($fh, $xml);
