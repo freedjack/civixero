@@ -283,7 +283,7 @@ class CRM_Civixero_Contact extends CRM_Civixero_Base {
           ->addWhere('connector_id', '=', $params['connector_id'])
           ->execute()->first() ?? [];
 
-        if (count($matchingAccountContact)) {
+        if (is_countable($matchingAccountContact) && count($matchingAccountContact) > 0) {
           $contactIsDeleted = FALSE;
           if (!empty($matchingAccountContact['contact_id'])) {
             $contactIsDeleted = Contact::get(FALSE)
