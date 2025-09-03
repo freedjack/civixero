@@ -298,6 +298,37 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
             continue;
           }
           $result = $this->pushToXero($accountsInvoice, $params['connector_id']);
+
+
+          //if the invoice is already paid, send the amount paid to the Payments API
+          if (isset($accountsInvoice[0]['IsPayLater'])) {   //This is causing an issue
+            if (!$accountsInvoice[0]['IsPayLater']) {
+                $payment_array  =
+                    [
+                        'Invoice' => [ 'InvoiceID' => $result['Invoices']['Invoice']['InvoiceID'] ],
+                        'Account' => [ 'Code' => '090' ],
+                        'Date'    => gmdate( "Y-m-d" ),
+                        'Amount'  => $result['Invoices']['Invoice']['AmountDue']
+                    ];
+                $payment_result = $this->pushToXeroPayment( json_encode( $payment_array ), $params['connector_id'] );
+            }
+          }
+
+
+          //if everything is ok, send the invoice through Xero too
+
+          if (isset($result['Invoices']['Invoice']['InvoiceID'])) {
+
+            $email_array =
+
+                [ 'Email' => [ 'InvoiceID' => $result['Invoices']['Invoice']['InvoiceID'] ] ];
+
+            $invoice_email_result = $this->pushToXeroInvoiceEmail( $email_array, $params['connector_id'] );
+          }
+
+
+
+
           $responseErrors = $this->savePushResponse($result, $record);
           $count++;
         }
@@ -398,6 +429,7 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       'Status' => $status,
       'InvoiceNumber' => $prefix . $invoiceData['id'],
       'CurrencyCode' => $invoiceData['currency'],
+      'IsPayLater' => $invoiceData['is_pay_later'],
       'Reference' => $invoiceData['display_name'] . ' ' . $invoiceData['contribution_source'],
       'LineAmountTypes' => $line_amount_types,
       'LineItems' => ['LineItem' => $lineItems],
@@ -965,4 +997,32 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
     return is_numeric($parts[0]) ? (int) $parts[0] : null;
   }
 
+  /**
+   * Push the payment to Xero
+   *
+   * @param $accountsInvoice
+   * @param $connector_id
+   * @return false
+   */
+  protected function pushToXeroPayment($accountsInvoice, $connector_id) {
+    if ($accountsInvoice === FALSE) {
+      return FALSE;
+    }
+    return $this->getSingleton($connector_id)->Payments($accountsInvoice);
+  }
+
+  /**
+   * Send the invoice via Xero
+   *
+   * @param $accountsInvoice
+   * @param $connector_id
+   * @return false
+   */
+  protected function pushToXeroInvoiceEmail ($accountsInvoice, $connector_id) {
+      if ($accountsInvoice === FALSE) {
+          return FALSE;
+      }
+      return $this->getSingleton($connector_id)->Invoices($accountsInvoice);
+
+  }
 }
