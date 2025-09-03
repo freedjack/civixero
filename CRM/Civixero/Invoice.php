@@ -177,6 +177,12 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       }
 
       $save = TRUE;
+
+      // Trigger WooCommerce order status update via WordPress hook
+      if ($save && !empty($accountInvoiceParams['contribution_id'])) {
+        $this->triggerWooCommerceOrderUpdate($accountInvoiceParams['contribution_id'], $invoice);
+      }
+
       CRM_Accountsync_Hook::accountPullPreSave('invoice', $xeroInvoice, $save, $accountInvoiceParams);
       if (!$save) {
         continue;
@@ -292,6 +298,37 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
             continue;
           }
           $result = $this->pushToXero($accountsInvoice, $params['connector_id']);
+
+
+          //if the invoice is already paid, send the amount paid to the Payments API
+          if (isset($accountsInvoice[0]['IsPayLater'])) {   //This is causing an issue
+            if (!$accountsInvoice[0]['IsPayLater']) {
+                $payment_array  =
+                    [
+                        'Invoice' => [ 'InvoiceID' => $result['Invoices']['Invoice']['InvoiceID'] ],
+                        'Account' => [ 'Code' => '090' ],
+                        'Date'    => gmdate( "Y-m-d" ),
+                        'Amount'  => $result['Invoices']['Invoice']['AmountDue']
+                    ];
+                $payment_result = $this->pushToXeroPayment( json_encode( $payment_array ), $params['connector_id'] );
+            }
+          }
+
+
+          //if everything is ok, send the invoice through Xero too
+
+          if (isset($result['Invoices']['Invoice']['InvoiceID'])) {
+
+            $email_array =
+
+                [ 'Email' => [ 'InvoiceID' => $result['Invoices']['Invoice']['InvoiceID'] ] ];
+
+            $invoice_email_result = $this->pushToXeroInvoiceEmail( $email_array, $params['connector_id'] );
+          }
+
+
+
+
           $responseErrors = $this->savePushResponse($result, $record);
           $count++;
         }
@@ -349,7 +386,10 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
     $lineItems = [];
     foreach ($invoiceData['line_items'] as $lineItem) {
       $lineItems[] = [
-        'Description' => $lineItem['display_name'] . ' ' . str_replace(['&nbsp;'], ' ', $lineItem['label']),
+        
+        //'Description' => $lineItem['display_name'] . ' ' . str_replace(['&nbsp;'], ' ', $lineItem['label']),
+        'Description' => str_replace(['&nbsp;'], ' ', $lineItem['label']),
+    
         // Xero does not like negative quantity so for a refund make the price negative instead.
         'Quantity' => abs($lineItem['qty']),
         'UnitAmount' => $lineItem['qty'] >= 0 ? $lineItem['unit_price'] : (-$lineItem['unit_price']),
@@ -389,14 +429,16 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       'Status' => $status,
       'InvoiceNumber' => $prefix . $invoiceData['id'],
       'CurrencyCode' => $invoiceData['currency'],
+      'IsPayLater' => $invoiceData['is_pay_later'],
       'Reference' => $invoiceData['display_name'] . ' ' . $invoiceData['contribution_source'],
       'LineAmountTypes' => $line_amount_types,
       'LineItems' => ['LineItem' => $lineItems],
     ];
+    
+    // Fix: Use $xeroInvoiceUUID instead of undefined $xeroContactUUID
+    // Necessary?
     if (!empty($xeroInvoiceUUID)) {
-      if (!empty($xeroContactUUID)) {
-        $new_invoice['InvoiceID'] = $xeroContactUUID;
-      }
+      $new_invoice['InvoiceID'] = $xeroInvoiceUUID;
     }
 
     /* Use due date and period from the invoice settings when available. */
@@ -899,4 +941,88 @@ class CRM_Civixero_Invoice extends CRM_Civixero_Base {
       ->execute();
   }
 
+  /**
+   * Trigger WooCommerce order status update via WordPress hook
+   *
+   * @param int $contributionId
+   * @param \XeroAPI\XeroPHP\Models\Accounting\Invoice $invoice
+   */
+  private function triggerWooCommerceOrderUpdate($contributionId, $invoice) {
+    // Only proceed if we're in a WordPress context
+    if (!defined('ABSPATH')) {
+      return;
+    }
+
+    try {
+      // Get contribution details
+      $result = civicrm_api3('Contribution', 'get', [
+        'sequential' => 1,
+        'return' => ['id', 'contact_id', 'total_amount', 'receive_date', 'invoice_id'],
+        'id' => $contributionId,
+      ]);
+
+      if ($result['count'] > 0) {
+        $contribution = $result['values'][0];
+        
+        // Extract WooCommerce order ID from invoice_id
+        if (!empty($contribution['invoice_id'])) {
+          $orderId = $this->extractWooCommerceOrderId($contribution['invoice_id']);
+          
+          if ($orderId) {
+            // Trigger WordPress action for WooCommerce integration
+            do_action('civixero_invoice_status_changed', [
+              'order_id' => $orderId,
+              'contribution_id' => $contributionId,
+              'xero_invoice' => $invoice,
+              'xero_status' => $invoice->getStatus(),
+              'civicrm_status' => $this->mapStatus($invoice->getStatus()),
+            ]);
+          }
+        }
+      }
+    } catch (Exception $e) {
+      \Civi::log()->warning('CiviXero: Failed to trigger WooCommerce update: ' . $e->getMessage());
+    }
+  }
+
+  /**
+   * Extract WooCommerce order ID from CiviCRM invoice_id
+   *
+   * @param string $invoiceId
+   * @return int|null
+   */
+  private function extractWooCommerceOrderId($invoiceId) {
+    // Assuming format: "order_id_other_info"
+    $parts = explode('_', $invoiceId);
+    return is_numeric($parts[0]) ? (int) $parts[0] : null;
+  }
+
+  /**
+   * Push the payment to Xero
+   *
+   * @param $accountsInvoice
+   * @param $connector_id
+   * @return false
+   */
+  protected function pushToXeroPayment($accountsInvoice, $connector_id) {
+    if ($accountsInvoice === FALSE) {
+      return FALSE;
+    }
+    return $this->getSingleton($connector_id)->Payments($accountsInvoice);
+  }
+
+  /**
+   * Send the invoice via Xero
+   *
+   * @param $accountsInvoice
+   * @param $connector_id
+   * @return false
+   */
+  protected function pushToXeroInvoiceEmail ($accountsInvoice, $connector_id) {
+      if ($accountsInvoice === FALSE) {
+          return FALSE;
+      }
+      return $this->getSingleton($connector_id)->Invoices($accountsInvoice);
+
+  }
 }
